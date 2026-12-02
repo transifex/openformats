@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
+import io
 import unittest
+from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
 
@@ -886,6 +888,38 @@ class DocxTestCase(unittest.TestCase):
         self.assertEqual(openstring.order, 0)
         self.assertEqual(openstring.string, translation)
         self.assertEqual(openstring.string, openstring.key)
+
+    def test_document_rels_with_bom(self):
+        rels_path = 'word/_rels/document.xml.rels'
+        source = io.BytesIO()
+        with ZipFile(io.BytesIO(self.get_content('hello_world.docx'))) as zin:
+            with ZipFile(source, 'w') as zout:
+                for item in zin.infolist():
+                    data = zin.read(item.filename)
+                    if item.filename == rels_path:
+                        data = u'\ufeff'.encode('utf-8') + data
+                    zout.writestr(item, data)
+
+        template, stringset = self.handler.parse(source.getvalue())
+        self.assertIn(
+            u'<tx href="https://www.transifex.com/">this is a link</tx>',
+            u''.join(openstring.string for openstring in stringset),
+        )
+
+        content = self.handler.compile(template, stringset)
+        docx = DocxFile(content)
+        self.addCleanup(docx.delete)
+        rels_soup = BeautifulSoup(docx.get_document_rels(), 'xml')
+        rel_ids = {
+            rel['Id'] for rel in rels_soup.find_all('Relationship')
+        }
+        document_soup = BeautifulSoup(docx.get_document(), 'xml')
+        used_ids = {
+            tag['r:id'] for tag in document_soup.find_all(attrs={'r:id': True})
+        }
+
+        self.assertTrue(used_ids)
+        self.assertTrue(used_ids <= rel_ids)
 
     def test_rtl(self):
         path = '{}/hello_world.docx'.format(self.TESTFILE_BASE)

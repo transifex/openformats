@@ -148,6 +148,12 @@ class DocxFile(object):
             with io.open(self.__document_rels_path, 'r') as f:
                 self.__document_rels = f.read()
 
+            if self.__document_rels.startswith("\ufeff"):
+                # Remove BOM
+                self.__document_rels = self.__document_rels.replace(
+                    "\ufeff", ""
+                )
+
         return self.__document_rels
 
     def set_document_rels(self, document_rels):
