@@ -331,7 +331,13 @@ class PptxHandler(Handler, OfficeOpenXmlHandler):
 
     @classmethod
     def remove_text_element(cls, text_element):
-        text_element.decompose()
+        # An <a:r> must contain an <a:t>, or PowerPoint repairs the file.
+        # Other parents, like <a:fld>, are valid without one and are kept.
+        parent = text_element.parent
+        if parent is not None and (parent.prefix, parent.name) == ('a', 'r'):
+            parent.decompose()
+        else:
+            text_element.decompose()
 
     @classmethod
     def set_rtl_orientation(cls, paragraph):
