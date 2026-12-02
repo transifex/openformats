@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import io
+import re
 import unittest
 from zipfile import ZipFile
 
@@ -920,6 +921,50 @@ class DocxTestCase(unittest.TestCase):
 
         self.assertTrue(used_ids)
         self.assertTrue(used_ids <= rel_ids)
+
+    def test_remove_hyperlink_with_two_runs(self):
+        # A link split into two runs, translated as two pieces without
+        # href, e.g. strings parsed before the document rels could be read.
+        run = (
+            u'<w:r><w:rPr><w:u w:val="single"/></w:rPr>'
+            u'<w:t xml:space="preserve">this is a link</w:t></w:r>'
+        )
+        source = io.BytesIO()
+        with ZipFile(io.BytesIO(self.get_content('hello_world.docx'))) as zin:
+            with ZipFile(source, 'w') as zout:
+                for item in zin.infolist():
+                    data = zin.read(item.filename)
+                    if item.filename == 'word/document.xml':
+                        document = re.sub(
+                            u'<w:r [^>]*>(?:(?!</w:r>).)*this is a link'
+                            u'</w:t></w:r>',
+                            run.replace(u'this is a link', u'this is ') +
+                            run.replace(u'<w:u w:val="single"/>',
+                                        u'<w:u w:val="single"/><w:b/>')
+                               .replace(u'this is a link', u'a link'),
+                            data.decode('utf-8'),
+                        )
+                        data = document.encode('utf-8')
+                    zout.writestr(item, data)
+
+        template, stringset = self.handler.parse(source.getvalue())
+        translation = u'Hello world <tx>this is </tx><tx>a link</tx>'
+        content = self.handler.compile(
+            template, [OpenString(stringset[0].key, translation, order=0)]
+        )
+
+        docx = DocxFile(content)
+        self.addCleanup(docx.delete)
+        body = BeautifulSoup(docx.get_document(), 'xml').find('w:body')
+        self.assertEqual(
+            [child.name for child in body.find_all(recursive=False)],
+            [u'p', u'sectPr'],
+        )
+        self.assertIsNone(body.find('w:hyperlink'))
+        self.assertEqual(
+            u''.join(t.string for t in body.find_all('w:t')),
+            u'Hello world this is a link',
+        )
 
     def test_rtl(self):
         path = '{}/hello_world.docx'.format(self.TESTFILE_BASE)

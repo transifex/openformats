@@ -235,7 +235,11 @@ class DocxHandler(Handler, OfficeOpenXmlHandler):
 
     @classmethod
     def remove_hyperlink(cls, text_element):
-        text_element.parent.parent.unwrap()
+        # Called once per run, so a link with several runs is already
+        # unwrapped after the first call.
+        hyperlink = text_element.find_parent('w:hyperlink')
+        if hyperlink is not None:
+            hyperlink.unwrap()
 
     @classmethod
     def remove_text_element(cls, text_element):
