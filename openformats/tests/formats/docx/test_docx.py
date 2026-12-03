@@ -966,6 +966,23 @@ class DocxTestCase(unittest.TestCase):
             u'Hello world this is a link',
         )
 
+    def test_remove_hyperlink_keeps_outer_link(self):
+        # A two-run link in a text box that sits inside another link.
+        soup = BeautifulSoup(
+            u'<w:p xmlns:w="http://schemas.openxmlformats.org/'
+            u'wordprocessingml/2006/main"><w:hyperlink w:id="outer"><w:r>'
+            u'<w:txbxContent><w:p><w:hyperlink w:id="inner">'
+            u'<w:r><w:t>this is </w:t></w:r><w:r><w:t>a link</w:t></w:r>'
+            u'</w:hyperlink></w:p></w:txbxContent>'
+            u'</w:r></w:hyperlink></w:p>',
+            'xml',
+        )
+        for text_element in soup.find_all('w:t'):
+            DocxHandler.remove_hyperlink(text_element)
+
+        links = soup.find_all('w:hyperlink')
+        self.assertEqual([link['w:id'] for link in links], [u'outer'])
+
     def test_rtl(self):
         path = '{}/hello_world.docx'.format(self.TESTFILE_BASE)
         with open(path, 'rb') as f:
