@@ -7,6 +7,15 @@ from bs4 import BeautifulSoup
 from collections import defaultdict
 
 
+def strip_bom(text):
+    """Remove a leading byte order mark, which makes BeautifulSoup see an
+    empty document. Any U+FEFF later in the text is content and stays.
+    """
+    if text.startswith("\ufeff"):
+        return text[1:]
+    return text
+
+
 class OfficeOpenXmlHandler(object):
     @classmethod
     def get_hyperlink_url(cls, element, document_rels):

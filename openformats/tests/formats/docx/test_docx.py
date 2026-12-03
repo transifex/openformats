@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
+import io
+import re
 import unittest
+from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
 
 from openformats.formats.docx import DocxFile, DocxHandler
+from openformats.formats.office_open_xml.parser import strip_bom
 from openformats.strings import OpenString
 
 
@@ -886,6 +890,135 @@ class DocxTestCase(unittest.TestCase):
         self.assertEqual(openstring.order, 0)
         self.assertEqual(openstring.string, translation)
         self.assertEqual(openstring.string, openstring.key)
+
+    def test_document_rels_with_bom(self):
+        rels_path = 'word/_rels/document.xml.rels'
+        source = io.BytesIO()
+        with ZipFile(io.BytesIO(self.get_content('hello_world.docx'))) as zin:
+            with ZipFile(source, 'w') as zout:
+                for item in zin.infolist():
+                    data = zin.read(item.filename)
+                    if item.filename == rels_path:
+                        data = u'\ufeff'.encode('utf-8') + data
+                    zout.writestr(item, data)
+
+        template, stringset = self.handler.parse(source.getvalue())
+        self.assertIn(
+            u'<tx href="https://www.transifex.com/">this is a link</tx>',
+            u''.join(openstring.string for openstring in stringset),
+        )
+
+        content = self.handler.compile(template, stringset)
+        docx = DocxFile(content)
+        self.addCleanup(docx.delete)
+        rels_soup = BeautifulSoup(docx.get_document_rels(), 'xml')
+        rel_ids = {
+            rel['Id'] for rel in rels_soup.find_all('Relationship')
+        }
+        document_soup = BeautifulSoup(docx.get_document(), 'xml')
+        used_ids = {
+            tag['r:id'] for tag in document_soup.find_all(attrs={'r:id': True})
+        }
+
+        self.assertTrue(used_ids)
+        self.assertTrue(used_ids <= rel_ids)
+
+    def get_two_run_link_docx(self):
+        # hello_world.docx with its link split into two runs, the second bold.
+        run = (
+            u'<w:r><w:rPr><w:u w:val="single"/></w:rPr>'
+            u'<w:t xml:space="preserve">this is a link</w:t></w:r>'
+        )
+        source = io.BytesIO()
+        with ZipFile(io.BytesIO(self.get_content('hello_world.docx'))) as zin:
+            with ZipFile(source, 'w') as zout:
+                for item in zin.infolist():
+                    data = zin.read(item.filename)
+                    if item.filename == 'word/document.xml':
+                        document = re.sub(
+                            u'<w:r [^>]*>(?:(?!</w:r>).)*this is a link'
+                            u'</w:t></w:r>',
+                            run.replace(u'this is a link', u'this is ') +
+                            run.replace(u'<w:u w:val="single"/>',
+                                        u'<w:u w:val="single"/><w:b/>')
+                               .replace(u'this is a link', u'a link'),
+                            data.decode('utf-8'),
+                        )
+                        data = document.encode('utf-8')
+                    zout.writestr(item, data)
+        return source.getvalue()
+
+    def test_strip_bom_keeps_later_feff(self):
+        self.assertEqual(
+            strip_bom(u'\ufeff<a href="x\ufeffy"/>'), u'<a href="x\ufeffy"/>'
+        )
+        self.assertEqual(strip_bom(u'<a/>'), u'<a/>')
+
+    def test_remove_hyperlink_with_two_runs(self):
+        # A link split into two runs, translated as two pieces without
+        # href, e.g. strings parsed before the document rels could be read.
+        template, stringset = self.handler.parse(self.get_two_run_link_docx())
+        translation = u'Hello world <tx>this is </tx><tx>a link</tx>'
+        content = self.handler.compile(
+            template, [OpenString(stringset[0].key, translation, order=0)]
+        )
+
+        docx = DocxFile(content)
+        self.addCleanup(docx.delete)
+        body = BeautifulSoup(docx.get_document(), 'xml').find('w:body')
+        self.assertEqual(
+            [child.name for child in body.find_all(recursive=False)],
+            [u'p', u'sectPr'],
+        )
+        self.assertIsNone(body.find('w:hyperlink'))
+        self.assertEqual(
+            u''.join(t.string for t in body.find_all('w:t')),
+            u'Hello world this is a link',
+        )
+
+    def test_fewer_translation_parts_keep_link_text(self):
+        # The parser joins the link's two runs into one piece, so a
+        # translation with the same layout leaves the second run over.
+        template, stringset = self.handler.parse(self.get_two_run_link_docx())
+        self.assertEqual(
+            stringset[0].string,
+            u'Hello world <tx href="https://www.transifex.com/">'
+            u'this is a link</tx>',
+        )
+        translation = (
+            u'Bonjour <tx href="https://www.transifex.com/">lien</tx>'
+        )
+        content = self.handler.compile(
+            template, [OpenString(stringset[0].key, translation, order=0)]
+        )
+
+        docx = DocxFile(content)
+        self.addCleanup(docx.delete)
+        body = BeautifulSoup(docx.get_document(), 'xml').find('w:body')
+        self.assertEqual(
+            u''.join(t.string for t in body.find_all('w:t')),
+            u'Bonjour lien',
+        )
+        links = body.find_all('w:hyperlink')
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].get_text(), u'lien')
+
+    def test_remove_hyperlink_keeps_outer_link(self):
+        # A two-run link in a text box that sits inside another link.
+        soup = BeautifulSoup(
+            u'<w:p xmlns:w="http://schemas.openxmlformats.org/'
+            u'wordprocessingml/2006/main"><w:hyperlink w:id="outer"><w:r>'
+            u'<w:txbxContent><w:p><w:hyperlink w:id="inner">'
+            u'<w:r><w:t>this is </w:t></w:r><w:r><w:t>a link</w:t></w:r>'
+            u'</w:hyperlink></w:p></w:txbxContent>'
+            u'</w:r></w:hyperlink></w:p>',
+            'xml',
+        )
+        for text_element in soup.find_all('w:t'):
+            DocxHandler.remove_hyperlink(text_element)
+
+        links = soup.find_all('w:hyperlink')
+        self.assertEqual([link['w:id'] for link in links], [u'outer'])
 
     def test_rtl(self):
         path = '{}/hello_world.docx'.format(self.TESTFILE_BASE)

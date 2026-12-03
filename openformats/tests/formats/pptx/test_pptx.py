@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
+import io
 import unittest
 import re
 import six
+from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
 
@@ -11,6 +13,7 @@ from openformats.strings import OpenString
 
 class PptxTestCase(unittest.TestCase):
     TESTFILE_BASE = 'openformats/tests/formats/pptx/files'
+    HANDLER_CLASS = PptxHandler
 
     def test_pptx_file(self):
         path = '{}/hello_world.pptx'.format(self.TESTFILE_BASE)
@@ -503,6 +506,81 @@ class PptxTestCase(unittest.TestCase):
         )
         self.assertEqual(openstring.string, openstring.key)
 
+    def test_fewer_translation_parts_leave_no_empty_runs(self):
+        path = '{}/complex.pptx'.format(self.TESTFILE_BASE)
+        with open(path, 'rb') as f:
+            content = f.read()
+
+        handler = self.HANDLER_CLASS()
+        template, stringset = handler.parse(content)
+
+        translated_stringset = [
+            OpenString(stringset[0].key, u'Ceci est un texte', order=0),
+            stringset[1],
+        ]
+        content = handler.compile(template, translated_stringset)
+
+        pptx = PptxFile(content)
+        self.addCleanup(pptx.delete)
+        for slide in pptx.get_slides():
+            soup = BeautifulSoup(pptx.get_slide(slide), 'xml')
+            for run in soup.find_all('a:r'):
+                self.assertIsNotNone(run.find('a:t'), run)
+
+        _, stringset = handler.parse(content)
+        self.assertEqual(stringset[0].string, u'Ceci est un texte')
+
+    def test_parts_with_bom(self):
+        parts = (
+            '[Content_Types].xml',
+            'ppt/slides/slide1.xml',
+            'ppt/slides/_rels/slide1.xml.rels',
+        )
+        path = '{}/hello_world.pptx'.format(self.TESTFILE_BASE)
+        source = io.BytesIO()
+        with ZipFile(path) as zin, ZipFile(source, 'w') as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename in parts:
+                    data = u'\ufeff'.encode('utf-8') + data
+                zout.writestr(item, data)
+
+        handler = self.HANDLER_CLASS()
+        template, stringset = handler.parse(source.getvalue())
+        self.assertEqual(
+            [openstring.string for openstring in stringset],
+            [u'Hello World',
+             u'<tx href="http://www.transifex.com">This is a link</tx>'],
+        )
+
+        pptx = PptxFile(handler.compile(template, stringset))
+        self.addCleanup(pptx.delete)
+        slide = u'/ppt/slides/slide1.xml'
+        rel_ids = {
+            rel['Id'] for rel in BeautifulSoup(
+                pptx.get_slide_rels(slide), 'xml'
+            ).find_all('Relationship')
+        }
+        used_ids = {
+            tag['r:id'] for tag in BeautifulSoup(
+                pptx.get_slide(slide), 'xml'
+            ).find_all(attrs={'r:id': True})
+        }
+        self.assertTrue(used_ids)
+        self.assertTrue(used_ids <= rel_ids)
+
+    def test_remove_text_element_keeps_field(self):
+        soup = BeautifulSoup(
+            u'<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/'
+            u'2006/main"><a:fld id="{1}" type="slidenum"><a:rPr/>'
+            u'<a:t>1</a:t></a:fld></a:p>',
+            'xml',
+        )
+        self.HANDLER_CLASS.remove_text_element(soup.find('a:t'))
+
+        self.assertIsNotNone(soup.find('a:fld'))
+        self.assertIsNone(soup.find('a:t'))
+
     def test_slide_notes(self):
         path = '{}/notes.pptx'.format(self.TESTFILE_BASE)
         with open(path, 'rb') as f:
@@ -804,6 +882,8 @@ class PptxTestCase(unittest.TestCase):
         )
         
 class PptxHandlerV2TestCase(PptxTestCase):
+    HANDLER_CLASS = PptxHandlerV2
+
     def test_pptx_simple_parser(self):
         path = '{}/hello_world.pptx'.format(self.TESTFILE_BASE)
         with open(path, 'rb') as f:

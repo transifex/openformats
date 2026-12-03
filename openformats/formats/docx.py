@@ -10,7 +10,10 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import six
 from bs4 import BeautifulSoup
 from openformats.handlers import Handler
-from openformats.formats.office_open_xml.parser import OfficeOpenXmlHandler
+from openformats.formats.office_open_xml.parser import (
+    OfficeOpenXmlHandler,
+    strip_bom,
+)
 
 
 class DocxFile(object):
@@ -102,11 +105,7 @@ class DocxFile(object):
 
         base_rels_path = '{}/{}'.format(self.__tmp_folder, '_rels/.rels')
         with io.open(base_rels_path, 'r') as f:
-            base_rels = f.read()
-
-        if base_rels.startswith("\ufeff"):
-            # Remove BOM
-            base_rels = base_rels.replace("\ufeff", "")
+            base_rels = strip_bom(f.read())
 
         document_relative_path = next((
             relationship
@@ -129,11 +128,7 @@ class DocxFile(object):
     def get_document(self):
         if self.__document is None:
             with io.open(self.__document_path, 'r') as f:
-                self.__document = f.read()
-
-            if self.__document.startswith("\ufeff"):
-                # Remove BOM
-                self.__document = self.__document.replace("\ufeff", "")
+                self.__document = strip_bom(f.read())
 
         return self.__document
 
@@ -146,7 +141,7 @@ class DocxFile(object):
     def get_document_rels(self):
         if self.__document_rels is None:
             with io.open(self.__document_rels_path, 'r') as f:
-                self.__document_rels = f.read()
+                self.__document_rels = strip_bom(f.read())
 
         return self.__document_rels
 
@@ -229,16 +224,26 @@ class DocxHandler(Handler, OfficeOpenXmlHandler):
 
     @classmethod
     def remove_hyperlink(cls, text_element):
-        text_element.parent.parent.unwrap()
+        # Unwraps the whole link the run is in, so a translation that
+        # drops the href from any part of a link drops it from all its
+        # runs. Calls for the link's other runs then find no link.
+        # Only the run's direct parent counts: an outer link, e.g. around
+        # a text box, must stay.
+        run = text_element.find_parent('w:r')
+        hyperlink = run.parent if run is not None else None
+        if hyperlink is not None and hyperlink.name == 'hyperlink':
+            hyperlink.unwrap()
 
     @classmethod
     def remove_text_element(cls, text_element):
-        if text_element.find_parent('w:r') is not None:
-            run_parent = text_element.find_parent('w:r').parent
-            if run_parent.name == 'hyperlink':
-                return text_element.find_parent('w:hyperlink').decompose()
-
-        return text_element.decompose()
+        run = text_element.find_parent('w:r')
+        hyperlink = run.parent if run is not None else None
+        text_element.decompose()
+        # The link's other runs may hold translated text, so remove the
+        # link only once none of them has any text left.
+        if (hyperlink is not None and hyperlink.name == 'hyperlink'
+                and hyperlink.find('w:t') is None):
+            hyperlink.decompose()
 
     @classmethod
     def set_rtl_orientation(cls, paragraph):

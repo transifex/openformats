@@ -11,7 +11,10 @@ import six
 from bs4 import BeautifulSoup
 from openformats.handlers import Handler
 from openformats.exceptions import MissingParentError
-from openformats.formats.office_open_xml.parser import OfficeOpenXmlHandler
+from openformats.formats.office_open_xml.parser import (
+    OfficeOpenXmlHandler,
+    strip_bom,
+)
 from openformats.strings import OpenString
 from collections import defaultdict
 
@@ -108,7 +111,7 @@ class PptxFile(object):
             self.__tmp_folder, '[Content_Types].xml'
         )
         with io.open(content_types_path, 'r') as f:
-            content_types = f.read()
+            content_types = strip_bom(f.read())
 
         slide_content_type = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml'  # noqa
         slide_paths = [
@@ -173,7 +176,7 @@ class PptxFile(object):
     def get_slide(self, slide):
         if self.__slides[slide]['slide']['content'] is None:
             with io.open(self.__slides[slide]['slide']['path'], 'r') as f:
-                self.__slides[slide]['slide']['content'] = f.read()
+                self.__slides[slide]['slide']['content'] = strip_bom(f.read())
 
         return self.__slides[slide]['slide']['content']
 
@@ -189,7 +192,7 @@ class PptxFile(object):
     def get_slide_rels(self, slide):
         if self.__slides[slide]['rels']['content'] is None:
             with io.open(self.__slides[slide]['rels']['path'], 'r') as f:
-                self.__slides[slide]['rels']['content'] = f.read()
+                self.__slides[slide]['rels']['content'] = strip_bom(f.read())
 
         return self.__slides[slide]['rels']['content']
 
@@ -331,7 +334,13 @@ class PptxHandler(Handler, OfficeOpenXmlHandler):
 
     @classmethod
     def remove_text_element(cls, text_element):
-        text_element.decompose()
+        # An <a:r> must contain an <a:t>, or PowerPoint repairs the file.
+        # Other parents, like <a:fld>, are valid without one and are kept.
+        parent = text_element.parent
+        if parent is not None and (parent.prefix, parent.name) == ('a', 'r'):
+            parent.decompose()
+        else:
+            text_element.decompose()
 
     @classmethod
     def set_rtl_orientation(cls, paragraph):
