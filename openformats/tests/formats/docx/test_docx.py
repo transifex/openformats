@@ -922,9 +922,8 @@ class DocxTestCase(unittest.TestCase):
         self.assertTrue(used_ids)
         self.assertTrue(used_ids <= rel_ids)
 
-    def test_remove_hyperlink_with_two_runs(self):
-        # A link split into two runs, translated as two pieces without
-        # href, e.g. strings parsed before the document rels could be read.
+    def get_two_run_link_docx(self):
+        # hello_world.docx with its link split into two runs, the second bold.
         run = (
             u'<w:r><w:rPr><w:u w:val="single"/></w:rPr>'
             u'<w:t xml:space="preserve">this is a link</w:t></w:r>'
@@ -946,8 +945,12 @@ class DocxTestCase(unittest.TestCase):
                         )
                         data = document.encode('utf-8')
                     zout.writestr(item, data)
+        return source.getvalue()
 
-        template, stringset = self.handler.parse(source.getvalue())
+    def test_remove_hyperlink_with_two_runs(self):
+        # A link split into two runs, translated as two pieces without
+        # href, e.g. strings parsed before the document rels could be read.
+        template, stringset = self.handler.parse(self.get_two_run_link_docx())
         translation = u'Hello world <tx>this is </tx><tx>a link</tx>'
         content = self.handler.compile(
             template, [OpenString(stringset[0].key, translation, order=0)]
@@ -965,6 +968,33 @@ class DocxTestCase(unittest.TestCase):
             u''.join(t.string for t in body.find_all('w:t')),
             u'Hello world this is a link',
         )
+
+    def test_fewer_translation_parts_keep_link_text(self):
+        # The parser joins the link's two runs into one piece, so a
+        # translation with the same layout leaves the second run over.
+        template, stringset = self.handler.parse(self.get_two_run_link_docx())
+        self.assertEqual(
+            stringset[0].string,
+            u'Hello world <tx href="https://www.transifex.com/">'
+            u'this is a link</tx>',
+        )
+        translation = (
+            u'Bonjour <tx href="https://www.transifex.com/">lien</tx>'
+        )
+        content = self.handler.compile(
+            template, [OpenString(stringset[0].key, translation, order=0)]
+        )
+
+        docx = DocxFile(content)
+        self.addCleanup(docx.delete)
+        body = BeautifulSoup(docx.get_document(), 'xml').find('w:body')
+        self.assertEqual(
+            u''.join(t.string for t in body.find_all('w:t')),
+            u'Bonjour lien',
+        )
+        links = body.find_all('w:hyperlink')
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].get_text(), u'lien')
 
     def test_remove_hyperlink_keeps_outer_link(self):
         # A two-run link in a text box that sits inside another link.

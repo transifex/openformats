@@ -247,12 +247,14 @@ class DocxHandler(Handler, OfficeOpenXmlHandler):
 
     @classmethod
     def remove_text_element(cls, text_element):
-        if text_element.find_parent('w:r') is not None:
-            run_parent = text_element.find_parent('w:r').parent
-            if run_parent.name == 'hyperlink':
-                return text_element.find_parent('w:hyperlink').decompose()
-
-        return text_element.decompose()
+        run = text_element.find_parent('w:r')
+        hyperlink = run.parent if run is not None else None
+        text_element.decompose()
+        # The link's other runs may hold translated text, so remove the
+        # link only once none of them has any text left.
+        if (hyperlink is not None and hyperlink.name == 'hyperlink'
+                and hyperlink.find('w:t') is None):
+            hyperlink.decompose()
 
     @classmethod
     def set_rtl_orientation(cls, paragraph):
