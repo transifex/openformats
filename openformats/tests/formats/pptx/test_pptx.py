@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
+import io
 import unittest
 import re
 import six
+from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
 
@@ -527,6 +529,45 @@ class PptxTestCase(unittest.TestCase):
 
         _, stringset = handler.parse(content)
         self.assertEqual(stringset[0].string, u'Ceci est un texte')
+
+    def test_parts_with_bom(self):
+        parts = (
+            '[Content_Types].xml',
+            'ppt/slides/slide1.xml',
+            'ppt/slides/_rels/slide1.xml.rels',
+        )
+        path = '{}/hello_world.pptx'.format(self.TESTFILE_BASE)
+        source = io.BytesIO()
+        with ZipFile(path) as zin, ZipFile(source, 'w') as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename in parts:
+                    data = u'\ufeff'.encode('utf-8') + data
+                zout.writestr(item, data)
+
+        handler = self.HANDLER_CLASS()
+        template, stringset = handler.parse(source.getvalue())
+        self.assertEqual(
+            [openstring.string for openstring in stringset],
+            [u'Hello World',
+             u'<tx href="http://www.transifex.com">This is a link</tx>'],
+        )
+
+        pptx = PptxFile(handler.compile(template, stringset))
+        self.addCleanup(pptx.delete)
+        slide = u'/ppt/slides/slide1.xml'
+        rel_ids = {
+            rel['Id'] for rel in BeautifulSoup(
+                pptx.get_slide_rels(slide), 'xml'
+            ).find_all('Relationship')
+        }
+        used_ids = {
+            tag['r:id'] for tag in BeautifulSoup(
+                pptx.get_slide(slide), 'xml'
+            ).find_all(attrs={'r:id': True})
+        }
+        self.assertTrue(used_ids)
+        self.assertTrue(used_ids <= rel_ids)
 
     def test_remove_text_element_keeps_field(self):
         soup = BeautifulSoup(
