@@ -10,7 +10,10 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import six
 from bs4 import BeautifulSoup
 from openformats.handlers import Handler
-from openformats.formats.office_open_xml.parser import OfficeOpenXmlHandler
+from openformats.formats.office_open_xml.parser import (
+    OfficeOpenXmlHandler,
+    strip_bom,
+)
 
 
 class DocxFile(object):
@@ -102,11 +105,7 @@ class DocxFile(object):
 
         base_rels_path = '{}/{}'.format(self.__tmp_folder, '_rels/.rels')
         with io.open(base_rels_path, 'r') as f:
-            base_rels = f.read()
-
-        if base_rels.startswith("\ufeff"):
-            # Remove BOM
-            base_rels = base_rels.replace("\ufeff", "")
+            base_rels = strip_bom(f.read())
 
         document_relative_path = next((
             relationship
@@ -129,11 +128,7 @@ class DocxFile(object):
     def get_document(self):
         if self.__document is None:
             with io.open(self.__document_path, 'r') as f:
-                self.__document = f.read()
-
-            if self.__document.startswith("\ufeff"):
-                # Remove BOM
-                self.__document = self.__document.replace("\ufeff", "")
+                self.__document = strip_bom(f.read())
 
         return self.__document
 
@@ -146,13 +141,7 @@ class DocxFile(object):
     def get_document_rels(self):
         if self.__document_rels is None:
             with io.open(self.__document_rels_path, 'r') as f:
-                self.__document_rels = f.read()
-
-            if self.__document_rels.startswith("\ufeff"):
-                # Remove BOM
-                self.__document_rels = self.__document_rels.replace(
-                    "\ufeff", ""
-                )
+                self.__document_rels = strip_bom(f.read())
 
         return self.__document_rels
 

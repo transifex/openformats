@@ -7,6 +7,7 @@ from zipfile import ZipFile
 from bs4 import BeautifulSoup
 
 from openformats.formats.docx import DocxFile, DocxHandler
+from openformats.formats.office_open_xml.parser import strip_bom
 from openformats.strings import OpenString
 
 
@@ -946,6 +947,12 @@ class DocxTestCase(unittest.TestCase):
                         data = document.encode('utf-8')
                     zout.writestr(item, data)
         return source.getvalue()
+
+    def test_strip_bom_keeps_later_feff(self):
+        self.assertEqual(
+            strip_bom(u'\ufeff<a href="x\ufeffy"/>'), u'<a href="x\ufeffy"/>'
+        )
+        self.assertEqual(strip_bom(u'<a/>'), u'<a/>')
 
     def test_remove_hyperlink_with_two_runs(self):
         # A link split into two runs, translated as two pieces without
